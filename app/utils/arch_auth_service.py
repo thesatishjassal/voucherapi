@@ -57,7 +57,7 @@ def send_otp(
 
     db.add(otp_record)
     db.commit()
-
+     
     # create user if not exists
     user = (
         db.query(ArchUser)

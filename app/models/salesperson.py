@@ -1,4 +1,5 @@
 from sqlalchemy import Column, Integer, String, DateTime
+from sqlalchemy.dialects.postgresql import ARRAY
 from database import Base
 
 class SalesPerson(Base):
@@ -8,9 +9,8 @@ class SalesPerson(Base):
     name = Column(String(100), nullable=False)
     email = Column(String(255), unique=True, nullable=False)
     phone = Column(String(20), nullable=False)
-    architecture_id = Column(Integer, nullable=False)
+    architecture_id = Column(ARRAY(Integer), nullable=False)
     company_name = Column(String(255), nullable=False)
 
-    # ── team login OTP fields ──
     otp = Column(String(6), nullable=True)
     otp_expires_at = Column(DateTime, nullable=True)
