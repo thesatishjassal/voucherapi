@@ -28,6 +28,30 @@ def create_project(architect_id: int, payload, db: Session):
     }
 
 
+# GET ALL PROJECTS (admin / dashboard use — across all architects)
+def get_all_projects(db: Session, status: str = None, skip: int = 0, limit: int = 100):
+    query = db.query(ArchitectProject)
+
+    if status:
+        query = query.filter(ArchitectProject.status == status)
+
+    total = query.count()
+
+    projects = (
+        query
+        .order_by(ArchitectProject.id.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+    return {
+        "success": True,
+        "count": total,
+        "data": projects
+    }
+
+
 # GET MY PROJECTS
 def get_my_projects(architect_id: int, db: Session):
     projects = (
@@ -95,7 +119,7 @@ def update_project(project_id: int, architect_id: int, payload, db: Session):
     }
 
 
-# DELETE PROJECT (unchanged)
+# DELETE PROJECT
 def delete_project(project_id: int, architect_id: int, db: Session):
     project = db.query(ArchitectProject).filter(
         ArchitectProject.id == project_id,
