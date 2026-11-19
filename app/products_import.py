@@ -2,6 +2,10 @@ from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from sqlalchemy.orm import Session
 from openpyxl import load_workbook
 from typing import List
+from fastapi import Form
+from app.models.products import Products
+import io
+import csv
 from database import SessionLocal
 from app.schema.products import ProductsResponse, ProductsCreate
 from app.controllers.products import upload_products
@@ -156,3 +160,119 @@ async def import_products(file: UploadFile = File(...), db: Session = Depends(ge
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error processing file: {str(e)}")
+
+
+# =========================================================
+# UPDATE PRICES FROM EXCEL / CSV
+# File needs 2 columns (header row): itemcode | price
+# apply=false -> preview only, nothing saved
+# apply=true  -> prices saved in products table
+# =========================================================
+CODE_HEADERS = ["itemcode", "item code", "item_code", "code", "sku"]
+PRICE_HEADERS = ["price", "regular price", "mrp", "new price", "rate"]
+
+
+def clean_code(val):
+    """' r0110-gb ' -> 'R0110-GB' (removes all spaces, uppercase)"""
+    v = clean_value(val)
+    return "".join(v.split()).upper() if v else None
+
+
+def read_price_file(filename: str, contents: bytes):
+    """Returns list of rows (lists) from .xlsx or .csv"""
+    name = filename.lower()
+    if name.endswith((".xlsx", ".xlsm")):
+        wb = load_workbook(filename=io.BytesIO(contents), data_only=True, read_only=True)
+        return [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
+    if name.endswith(".csv"):
+        return list(csv.reader(io.StringIO(contents.decode("utf-8-sig", errors="replace"))))
+    raise HTTPException(status_code=400, detail="Only .xlsx or .csv files are allowed")
+
+
+@router.post("/update-prices-excel/")
+async def update_prices_excel(
+    file: UploadFile = File(...),
+    apply: bool = Form(False),
+    db: Session = Depends(get_db),
+):
+    rows = read_price_file(file.filename or "", await file.read())
+
+    # Find header row (first 10 rows) and the itemcode / price columns
+    code_col = price_col = header_row = None
+    for i, row in enumerate(rows[:10]):
+        heads = [" ".join(str(c or "").replace("_", " ").split()).lower() for c in row]
+        c = next((j for j, h in enumerate(heads) if h in CODE_HEADERS), None)
+        p = next((j for j, h in enumerate(heads) if h in PRICE_HEADERS), None)
+        if c is not None and p is not None:
+            header_row, code_col, price_col = i, c, p
+            break
+    if header_row is None:
+        raise HTTPException(status_code=400, detail="File must have 'itemcode' and 'price' columns")
+
+    # Read prices from file
+    file_prices, skipped = {}, []
+    for idx, row in enumerate(rows[header_row + 1:], start=header_row + 2):
+        code = clean_code(row[code_col] if code_col < len(row) else None)
+        if not code:
+            continue
+        raw = row[price_col] if price_col < len(row) else None
+        price = clean_numeric(str(raw).replace(",", "") if raw is not None else None, None)
+        if price is None or price < 0:
+            skipped.append({"row": idx, "itemcode": code, "reason": f"invalid price: {raw}"})
+            continue
+        file_prices[code] = price
+
+    if not file_prices:
+        raise HTTPException(status_code=400, detail="No item codes with prices found in the file")
+
+    # Match with products table
+    by_code = {}
+    for product in db.query(Products).all():
+        key = clean_code(product.itemcode)
+        if key:
+            by_code.setdefault(key, []).append(product)
+
+    changes, same_codes = [], []
+    for code, new_price in file_prices.items():
+        for product in by_code.get(code, []):
+            if product.price == new_price:
+                same_codes.append(product.itemcode)
+                continue
+            changes.append({
+                "itemcode": product.itemcode,
+                "itemname": product.itemname,
+                "category": product.category,
+                "old_price": product.price,
+                "new_price": new_price,
+            })
+            if apply:
+                product.price = new_price
+
+    not_found = sorted(code for code in file_prices if code not in by_code)
+
+    if apply and changes:
+        try:
+            db.commit()
+            print(f"✅ Price update: {len(changes)} products updated from {file.filename}")
+        except Exception as e:
+            db.rollback()
+            raise HTTPException(status_code=500, detail=f"Price update failed: {str(e)}")
+    else:
+        db.rollback()
+
+    return {
+        "applied": bool(apply),
+        "message": (f"{len(changes)} products updated" if apply
+                    else f"PREVIEW: {len(changes)} products will be updated. Nothing saved yet."),
+        "summary": {
+            "total_in_file": len(file_prices),
+            "updated": len(changes),            # price changed (or will change in preview)
+            "already_same_price": len(same_codes),
+            "not_found_in_database": len(not_found),
+            "skipped_invalid_price": len(skipped),
+        },
+        "updated_items": changes,               # itemcode, itemname, category, old_price, new_price
+        "same_price_codes": sorted(same_codes),
+        "not_found_codes": not_found,
+        "skipped_rows": skipped,
+    }
