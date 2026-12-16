@@ -19,6 +19,7 @@ class SwitchQuotation_Wa(Base):
     quotation_no = Column(String(50), unique=True, nullable=False)
 
     salesperson = Column(String(50))
+    salesperson_phone = Column(String(20))
     subject = Column(String(50))
 
     amount_including_gst = Column(Numeric(12, 2))

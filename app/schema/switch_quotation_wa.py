@@ -10,6 +10,7 @@ class SwitchQuotationBase(BaseModel):
     quotation_no: str
 
     salesperson: Optional[str] = None
+    salesperson_phone: Optional[str] = None
     subject: Optional[str] = None
 
     amount_including_gst: Optional[Decimal] = None

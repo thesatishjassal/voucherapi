@@ -9,6 +9,7 @@ def create_switch_quotation(db: Session, payload: SwitchQuotationCreate, created
     quotation = SwitchQuotation_Wa(
         quotation_no=payload.quotation_no,
         salesperson=payload.salesperson,
+        salesperson_phone=payload.salesperson_phone,
         subject=payload.subject,
         amount_including_gst=payload.amount_including_gst,
         without_gst=payload.without_gst,
